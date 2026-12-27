@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FoodBridge</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<style>
+:root{--bg:#eef7f2;--c:#fff;--t:#10312a;--g:#0f9d6e;--b:#d9e9e1}.dark{--bg:#0d1714;--c:#16241f;--t:#e6f4ee;--b:#29423a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header,.hero{background:linear-gradient(120deg,#064e3b,#10b981);color:#fff}header{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:14px 18px}header b{font-size:1.5rem}
+nav{display:flex;gap:8px;overflow-x:auto;padding:10px 18px;background:var(--c);position:sticky;top:0;z-index:1000}
+button,.btn{background:var(--g);color:#fff;border:0;border-radius:20px;padding:8px 14px;font:600 14px inherit;cursor:pointer;text-decoration:none;white-space:nowrap;display:inline-block;margin:3px 0}
+nav button,.chip{background:var(--bg);color:var(--t)}nav button.on,.chip.on{background:var(--g);color:#fff}
+main{max-width:1100px;margin:auto;padding:16px}.hero,.box,.card{border-radius:18px;margin-bottom:14px}.hero{padding:24px}.hero h2{margin:0;font-size:1.8rem}
+.box,.card{background:var(--c);border:1px solid var(--b);box-shadow:0 6px 18px #064e3b14}.box{padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.stats{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.stats b{display:block;font-size:30px;color:var(--g)}
+.card{overflow:hidden;margin:0}.pic{height:130px;background:linear-gradient(135deg,#d1fae5,#fef3c7) center/cover;display:grid;place-items:center;font-size:64px}.in{padding:12px}.red{color:#dc2626;font-weight:700}
+input,select,textarea{width:100%;padding:11px;margin:5px 0;border:1px solid var(--b);border-radius:10px;background:var(--c);color:var(--t);font:inherit}
+#map{height:430px;border-radius:14px;z-index:0}.pin{font-size:22px;background:#fff;border:3px solid var(--g);border-radius:50%;text-align:center;line-height:32px;box-shadow:0 3px 8px #0006}.pin.hot{border-color:#dc2626}
+#msg{display:none;position:fixed;bottom:16px;left:16px;right:16px;background:#10312a;color:#fff;padding:14px;border-radius:12px;z-index:2000}
+.land{text-align:center;padding:40px 20px}.land h2{font-size:clamp(2.2rem,9vw,3.6rem);line-height:1.1}.float{font-size:44px;animation:f 3s ease-in-out infinite}@keyframes f{50%{transform:translateY(-10px)}}
+.land+.grid{grid-template-columns:repeat(3,1fr);gap:8px}.step{padding:10px 4px;text-align:center;margin:0;font-weight:600}.step span{display:block;font-size:40px}.join{max-width:460px;margin:auto;text-align:center}.roles{display:grid;grid-template-columns:1fr 1fr;gap:10px}.roles button{border-radius:16px;padding:16px;font-size:16px;white-space:normal}.big{width:100%;padding:13px;font-size:17px}
+</style></head><body>
+<div id="msg"></div><header><b>🌿 FoodBridge</b><span id="who"></span></header><nav id="nav"></nav><main id="main"></main>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const ICON={Cooked:'🍛',Bakery:'🥖',Fruit:'🍎',Vegetables:'🥗',Drinks:'🥤'};
+let db={items:[],user:null};try{db=JSON.parse(localStorage.getItem('fb'))||db}catch(e){}
+let view='Home',cat='All',q='',map,me=null;
+function say(t){const m=$('msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',4000)}
+window.onerror=m=>say('Error: '+m);
+function save(){try{localStorage.setItem('fb',JSON.stringify(db))}catch(e){say('Could not save. Use a smaller photo.')}}
+const find=id=>db.items.find(i=>i.id==id),log=t=>(db.log=db.log||[]).unshift(new Date().toLocaleString()+': '+t);
+const open_=i=>['Available','Requested'].includes(i.status)&&new Date(i.until)>new Date();
+const live=()=>mergeSort(db.items.filter(open_),(a,b)=>new Date(a.until)-new Date(b.until));
+const urgent=i=>new Date(i.until)-new Date()<3*36e5;
+function km(a,b){const r=Math.PI/180,x=Math.sin((b.lat-a.lat)*r/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin((b.lng-a.lng)*r/2)**2;return 12742*Math.asin(Math.sqrt(x))}
+const go=v=>{view=v;draw()},done=t=>{save();draw();if(t)say(t)};
+function pickRole(r){$('r').value=r;$('rd').className='chip'+(r=='Donor'?' on':'');$('rn').className='chip'+(r=='NGO'?' on':'')}
+function login(){const name=$('n').value.trim(),phone=$('ph').value.trim();if(!name||!phone)return say('Enter name and phone number.');db.user={name,phone,role:$('r').value};view='Home';done()}
+function card(i){const u=db.user,d=me&&i.lat?' • '+km(me,i).toFixed(1)+' km':'',wa=String(i.phone).replace(/\D/g,'').replace(/^0/,'92');
+return `<div class="card"><div class="pic" ${i.photo?`style="background-image:url(${i.photo})"`:''}>${i.photo?'':ICON[i.cat]||'🍲'}</div><div class="in"><b>${esc(i.name)}</b><br>🏪 ${esc(i.donor)}${d}<br>🍽️ ${esc(i.qty)}<br><span class="${urgent(i)?'red':''}">⏰ ${new Date(i.until).toLocaleString()}</span><br>📍 ${esc(i.addr||'Pinned on map')}<br>${esc(i.note||'')}<br>
+${u.role=='NGO'?`<button onclick="request(${i.id})">${i.status=='Requested'?'Join waiting list':'Request'}</button>`:u.name==i.donor?`<button onclick="del(${i.id})">Delete</button>`:''}
+${i.demo?'<i>Demo listing</i>':`<a class="btn" target="_blank" href="https://wa.me/${wa}">WhatsApp</a>`}
+<a class="btn" target="_blank" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(i.lat?i.lat+','+i.lng:i.addr)}">Directions</a></div></div>`}
+function request(id){const i=find(id),u=db.user,w={ngo:u.name,ngoPhone:u.phone};i.queue=i.queue||[];const waitQ=new Queue(i.queue);
+if(i.status=='Available')Object.assign(i,w,{status:'Requested'});else if(i.ngo!=u.name&&!i.queue.some(x=>x.ngo==u.name))waitQ.enqueue(w);else return say('You already requested this.');log(u.name+' requested '+i.name);done('Request sent.')}
+function set(id,s){snap();const i=find(id);i.status=s;log(i.name+': '+s);done()}
+function reject(id){snap();const i=find(id),n=new Queue(i.queue||[]).dequeue();log(i.name+': rejected '+i.ngo);if(n)Object.assign(i,n);else{delete i.ngo;i.status='Available'}done()}
+function del(id){snap();db.items=db.items.filter(i=>i.id!=id);done('Deleted.')}
+function add(){const v=x=>String($(x).value).trim();if(!v('f')||!v('qt')||!v('t'))return say('Fill food name, quantity and date/time.');if(!v('addr')&&!v('lat'))return say('Write the address or tap the map.');if(new Date(v('t'))<=new Date())return say('Choose a future time.');
+const post=photo=>{db.next=(db.next||100)+1;db.items.push({id:db.next,name:v('f'),qty:v('qt'),cat:v('cat'),until:v('t'),addr:v('addr'),note:v('note'),lat:v('lat')&&+v('lat'),lng:v('lng')&&+v('lng'),donor:db.user.name,phone:db.user.phone,photo,status:'Available'});log(db.user.name+' posted '+v('f'));view='Home';done('Donation posted.')};
+const file=$('img').files[0];if(!file)return post('');const im=new Image();im.onerror=()=>post('');im.onload=()=>{const c=document.createElement('canvas');c.width=400;c.height=400*im.height/im.width;c.getContext('2d').drawImage(im,0,0,c.width,c.height);post(c.toDataURL('image/jpeg',.7))};im.src=URL.createObjectURL(file)}
+function demo(){const D=['Demo Royal Hotel','Demo City Bakery','Demo Green Cafe','Demo Event Hall','Demo Fruit Mart'],N=['Demo Hope NGO','Demo Care Trust','Demo Helping Hands'];
+const at=h=>new Date(Date.now()+h*36e5-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16);
+[['Chicken biryani','Cooked','40 servings',2,0,'Saddar Bazaar'],['Fresh bread','Bakery','60 pieces',20,1,'Manzoor Abad / College Road'],['Fruit boxes','Fruit','12 kg',30,4,'Faiz Chowk / City Hospital'],['Vegetables','Vegetables','18 kg',26,2,'GCUF Layyah Campus'],['Daal chawal','Cooked','75 servings',1.5,3,'General Bus Stand'],['Cupcakes','Bakery','35 pieces',8,1,'Bara Market'],['Mango juice','Drinks','50 packs',48,4,'Chobara Road'],['Chicken karahi','Cooked','25 servings',5,0,'Sugar Mill Road'],['Salad trays','Vegetables','15 trays',6,2,'Bypass Road'],['Bananas','Fruit','10 dozen',24,4,'Chowk Qasaban'],['Naan and qorma','Cooked','90 servings',4,3,'Fatima Garden','Requested'],['Rusks','Bakery','20 packs',72,1,'Police Line / Indus Road','Approved'],['Zarda rice','Cooked','60 servings',9,3,'Chowk Azam','Collected'],['Pizza slices','Bakery','30 pieces',7,0,'Karor Lal Esan','Collected'],['Lassi','Drinks','40 glasses',3,2,'Kot Sultan','Collected']].forEach((d,k)=>{if(db.items.some(i=>i.id==k+1))return;const[name,cat,qty,h,n,area,status='Available']=d,p=AREAS[area];
+db.items.push({id:k+1,name,cat,qty,until:at(h),lat:p[0],lng:p[1],addr:area,donor:D[n],phone:'',demo:1,status,...(status=='Available'?{}:{ngo:N[k%3],ngoPhone:'',queue:status=='Requested'?[{ngo:N[(k+1)%3],ngoPhone:''},{ngo:N[(k+2)%3],ngoPhone:''}]:[]})})});
+db.users=db.users||[];N.forEach(name=>{if(!db.users.some(u=>u.name==name))db.users.push({name,role:'NGO',phone:'',demo:1})});
+db.needs=db.needs||[];if(!db.needs.some(n=>n.demo))db.needs.push({id:1,ngo:N[0],phone:'',food:'Cooked rice',qty:'50 people',demo:1},{id:2,ngo:N[1],phone:'',food:'Bread',qty:'80 pieces',demo:1});
+log('Sample data added');done('15 sample donations added.')}
+function clearDemo(){db.items=db.items.filter(i=>!i.demo);db.users=(db.users||[]).filter(u=>!u.demo);db.needs=(db.needs||[]).filter(n=>!n.demo);done('Samples removed.')}
+const GROUPS={'Layyah city':{'Saddar Bazaar':[30.9647,70.94],'Chowk Qasaban':[30.9628,70.9402],'Bara Market':[30.9652,70.9428],'Railway Station / Qadri Abad':[30.968,70.9434],'Manzoor Abad / College Road':[30.9698,70.9574],'General Bus Stand':[30.9681,70.962],'Baloch Bus Stand':[30.9662,70.9655],'Faiz Chowk / City Hospital':[30.9601,70.9609],'Bypass Road':[30.9543,70.9598],'Al Medina Hotel area':[30.9718,70.9601],'Chobara Road':[30.9666,70.9819],'Chowk Azam Road':[30.9748,70.9911],'GCUF Layyah Campus':[30.9824,70.9511],'Sugar Mill Road':[30.9897,70.9589],'Police Line / Indus Road':[30.993,70.9659],'Bhutta Chowk (Karor Road)':[31.0034,70.9522],'Fatima Garden':[30.9411,70.949]},
+'Layyah district':{'Chowk Azam':[30.9647,71.2043],'Karor Lal Esan':[31.2208,70.9471],'Fatehpur':[31.1778,71.2072],'Chaubara':[30.908,71.5055],'Kot Sultan':[30.7763,70.9331],'Jaman Shah':[30.8745,70.9368],'Pahar Pur':[30.6961,70.9458]},
+'Lahore':{Gulberg:[31.5167,74.3436],'Johar Town':[31.4697,74.2728],'Model Town':[31.4834,74.3257],DHA:[31.4711,74.41],'Iqbal Town':[31.515,74.287],Anarkali:[31.569,74.31],Township:[31.451,74.306],Cantt:[31.521,74.399]}};
+const AREAS=Object.assign({},...Object.values(GROUPS));
+const areaSelect=fn=>`<select onchange="${fn}(this.value)"><option value="">Choose your area</option>${Object.entries(GROUPS).map(([g,l])=>`<optgroup label="${g}">${Object.keys(l).map(a=>`<option>${a}</option>`).join('')}</optgroup>`).join('')}</select>`;
+let pin;
+function setPin(lat,lng,text){$('lat').value=lat;$('lng').value=lng;$('loc').textContent='✅ Location added: '+text;if(map){if(pin)pin.remove();pin=marker({lat,lng},'📍');map.setView([lat,lng],14)}}
+function pickArea(a){if(!a)return;setPin(AREAS[a][0],AREAS[a][1],a);if(!$('addr').value.trim())$('addr').value=a}
+function startArea(a){if(a){me={lat:AREAS[a][0],lng:AREAS[a][1]};draw()}}
+const GPSFAIL='GPS not available in this file. Choose your area or tap the map.';
+function gpsPin(){if(!navigator.geolocation)return say(GPSFAIL);navigator.geolocation.getCurrentPosition(p=>setPin(p.coords.latitude,p.coords.longitude,'your GPS position'),()=>say(GPSFAIL),{timeout:10000})}
+function locate(){if(!navigator.geolocation)return say(GPSFAIL);navigator.geolocation.getCurrentPosition(p=>{me={lat:p.coords.latitude,lng:p.coords.longitude};draw()},()=>say(GPSFAIL))}
+const shown=()=>live().filter(i=>(cat=='All'||i.cat==cat)&&(i.name+i.donor+i.addr).toLowerCase().includes(q));
+const cards=()=>shown().map(card).join('')||'<div class="box">No food found.</div>';
+function search(v){q=v.toLowerCase();$('list').innerHTML=cards()}
+function makeMap(){if(typeof L=='undefined'){$('map').textContent='Map needs internet.';return}map=L.map('map').setView(me?[me.lat,me.lng]:[30.965,70.95],13);L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap, © CARTO'}).addTo(map)}
+const marker=(p,e,hot)=>L.marker([p.lat,p.lng],{icon:L.divIcon({className:'pin'+(hot?' hot':''),html:e,iconSize:[38,38]})}).addTo(map);
+function addUser(){const u=db.user;db.users=db.users||[];if(u&&!db.users.some(x=>x.name==u.name&&x.role==u.role))db.users.push({...u});save()}
+function addNeed(){const food=$('nf').value.trim(),qty=$('nq').value.trim();if(!food||!qty)return say('Write food and quantity.');(db.needs=db.needs||[]).unshift({id:Date.now(),ngo:db.user.name,phone:db.user.phone,food,qty});log(db.user.name+' needs '+food);done('Request added.')}
+function offer(id){const n=db.needs.find(x=>x.id==id);n.by=db.user.name;n.byPhone=db.user.phone;log(n.by+' will donate '+n.food+' to '+n.ngo);done('NGO can now see your name and number.')}
+function needsHtml(){const u=db.user,ngo=u.role=='NGO',l=(db.needs||[]).filter(n=>!ngo||n.ngo==u.name);return (ngo?`<div class="box"><h2>➕ New food request</h2><input id="nf" placeholder="Which food do you need?"><input id="nq" placeholder="Quantity, e.g. 50 people"><button onclick="addNeed()">Send request</button></div>`:'')+`<h3>${ngo?'My requests':'Food needed by NGOs'}</h3>`+(l.map(n=>`<div class="box">🤲 <b>${esc(n.ngo)}</b> (📞 ${esc(n.phone)})<br>${esc(n.food)}, ${esc(n.qty)}<br>${n.by?`✅ Donor: ${esc(n.by)} (📞 ${esc(n.byPhone)})`:ngo?'⏳ Waiting for a donor':`<button onclick="offer(${n.id})">I can donate</button>`}</div>`).join('')||'<div class="box">None yet.</div>')+'<h3>Requests on posted food</h3>'}
+function people(){const list=(role,names)=>`<div class="box"><h2>${role=='Donor'?'🏪 Donors':'🤲 NGOs'}: ${names.length}</h2>${names.map(n=>`<p><b>${esc(n.name)}</b> ${n.phone?'📞 '+esc(n.phone):'(demo)'}</p>`).join('')||'None yet.'}</div>`;const us=db.users||[],d=us.filter(x=>x.role=='Donor');db.items.forEach(i=>{if(!d.some(x=>x.name==i.donor))d.push({name:i.donor,phone:i.phone})});return list('Donor',d)+list('NGO',us.filter(x=>x.role=='NGO'))}
+/* ===== DATA STRUCTURES ===== */
+class Stack{a=[];push(x){this.a.push(x)}pop(){return this.a.pop()}peek(){return this.a[this.a.length-1]}get size(){return this.a.length}}
+class Queue{constructor(a=[]){this.a=a}enqueue(x){this.a.push(x)}dequeue(){return this.a.shift()}}
+class LinkedList{head=null;addFront(v){this.head={v,next:this.head}}toArray(){const a=[];for(let n=this.head;n;n=n.next)a.push(n.v);return a}}
+class BST{root=null;insert(k){this.root=this.put(this.root,k)}put(n,k){if(!n)return{k,l:null,r:null,h:1};if(k<n.k)n.l=this.put(n.l,k);else n.r=this.put(n.r,k);return this.fix(n)}fix(n){return n}}
+class AVL extends BST{h(n){return n?n.h:0}up(n){n.h=1+Math.max(this.h(n.l),this.h(n.r));return n}
+right(n){const x=n.l;n.l=x.r;x.r=this.up(n);return this.up(x)}left(n){const x=n.r;n.r=x.l;x.l=this.up(n);return this.up(x)}
+fix(n){this.up(n);const b=this.h(n.l)-this.h(n.r);if(b>1){if(this.h(n.l.l)<this.h(n.l.r))n.l=this.left(n.l);return this.right(n)}if(b<-1){if(this.h(n.r.r)<this.h(n.r.l))n.r=this.right(n.r);return this.left(n)}return n}}
+const height=n=>n?1+Math.max(height(n.l),height(n.r)):0,inorder=n=>n?[...inorder(n.l),n.k,...inorder(n.r)]:[];
+const drawTree=(n,p='',tag='Root')=>n?p+tag+': '+n.k+'\n'+drawTree(n.l,p+'   ','L')+drawTree(n.r,p+'   ','R'):'';
+class HashTable{b=Array.from({length:7},()=>[]);hash(k){return[...k].reduce((h,c)=>(h*31+c.charCodeAt(0))%7,0)}add(k){const c=this.b[this.hash(k)],e=c.find(x=>x[0]==k);e?e[1]++:c.push([k,1])}}
+class Graph{adj={};vertex(v){this.adj[v]=[]}edge(a,b,w){this.adj[a].push([b,w]);this.adj[b].push([a,w])}
+bfs(s){const q=new Queue([s]),seen=new Set([s]),out=[];while(q.a.length){const v=q.dequeue();out.push(v);for(const[n]of this.adj[v])if(!seen.has(n)){seen.add(n);q.enqueue(n)}}return out}}
+function mergeSort(a,f){if(a.length<2)return a;const m=a.length>>1,l=mergeSort(a.slice(0,m),f),r=mergeSort(a.slice(m),f),o=[];while(l.length&&r.length)o.push(f(r[0],l[0])<0?r.shift():l.shift());return o.concat(l,r)}
+function linearSearch(a,x){let steps=0;for(const v of a){steps++;if(v==x)return{found:true,steps}}return{found:false,steps}}
+function binarySearch(a,x){let l=0,h=a.length-1,steps=0;while(l<=h){const m=(l+h)>>1;steps++;if(a[m]==x)return{found:true,steps};a[m]<x?l=m+1:h=m-1}return{found:false,steps}}
+const undo=new Stack;const snap=()=>undo.push(JSON.stringify(db.items));
+function undoLast(){if(!undo.size)return say('Nothing to undo.');db.items=JSON.parse(undo.pop());done('Last action undone.')}
+/* ===== DSA LAB: working operations ===== */
+let lab;
+function makeLab(){const L_={st:new Stack,qu:{f:null,r:null},ll:null,tree:{v:'Food',c:[]},bst:new BST,avl:new AVL,ht:Array.from({length:7},()=>[]),g:new Graph};
+[50,30,70,20,40,60,80].forEach(k=>L_.bst.insert(k));[10,20,30,40,50,60,70].forEach(k=>L_.avl.insert(k));
+['Cooked','Bakery','Fruit'].forEach(v=>L_.tree.c.push({v,c:[]}));
+const P=['Saddar Bazaar','Bara Market','General Bus Stand','Chobara Road','GCUF Layyah Campus','Sugar Mill Road'];P.forEach(v=>L_.g.vertex(v));
+[[0,1],[0,2],[1,4],[2,3],[2,4],[4,5],[3,5]].forEach(([x,y])=>L_.g.edge(P[x],P[y],km({lat:AREAS[P[x]][0],lng:AREAS[P[x]][1]},{lat:AREAS[P[y]][0],lng:AREAS[P[y]][1]})));return L_}
+const val=i=>$(i).value.trim(),out=(i,t)=>$(i).textContent=t;
+const listOf=n=>{const a=[];for(;n;n=n.next)a.push(n.v);return a};
+function stk(op){const v=val('sv'),x=lab.st;let m='';if(op=='push'){if(!v)return say('Write a value.');x.push(v)}else m=(op=='pop'?'Popped: ':'Top: ')+((op=='pop'?x.pop():x.peek())??'stack empty')+'\n';out('so',m+'Top → '+[...x.a].reverse().join(' | '))}
+function que(op){const q=lab.qu,v=val('qv');let m='';if(op=='in'){if(!v)return say('Write a value.');const n={v,next:null};q.r?q.r.next=n:q.f=n;q.r=n}else{m='Dequeued: '+(q.f?q.f.v:'queue empty')+'\n';if(q.f){q.f=q.f.next;if(!q.f)q.r=null}}out('qo',m+'Front → '+listOf(q.f).join(' → ')+' ← Rear')}
+function lst(op){const v=val('lv');let m='';if(!v)return say('Write a value.');
+if(op=='head')lab.ll={v,next:lab.ll};else if(op=='tail'){const n={v,next:null};if(!lab.ll)lab.ll=n;else{let c=lab.ll;while(c.next)c=c.next;c.next=n}}
+else if(op=='find'){const i=listOf(lab.ll).indexOf(v);m=(i<0?'Not found':'Found at position '+(i+1))+'\n'}
+else{let p=null,c=lab.ll;while(c&&c.v!=v){p=c;c=c.next}if(!c)m='Not found\n';else p?p.next=c.next:lab.ll=c.next}out('lo',m+listOf(lab.ll).join(' → ')+' → NULL')}
+const showGen=(n,d=0)=>'   '.repeat(d)+(d?'└─ ':'')+n.v+'\n'+n.c.map(x=>showGen(x,d+1)).join('');
+const findGen=(n,v)=>n.v.toLowerCase()==v.toLowerCase()?n:n.c.map(x=>findGen(x,v)).find(Boolean);
+function gen(){const p=findGen(lab.tree,val('tp')||'Food'),v=val('tv');if(!p)return say('Parent not found.');if(!v)return say('Write a child name.');p.c.push({v,c:[]});out('to',showGen(lab.tree))}
+function remove(t,n,k){if(!n)return null;if(k<n.k)n.l=remove(t,n.l,k);else if(k>n.k)n.r=remove(t,n.r,k);else{if(!n.l)return n.r;if(!n.r)return n.l;let m=n.r;while(m.l)m=m.l;n.k=m.k;n.r=remove(t,n.r,m.k)}return t.fix(n)}
+const pre=n=>n?[n.k,...pre(n.l),...pre(n.r)]:[],post=n=>n?[...post(n.l),...post(n.r),n.k]:[];
+const treeText=(t,m='')=>m+drawTree(t.root)+'Height: '+height(t.root)+'\nInorder: '+inorder(t.root).join(', ')+'\nPreorder: '+pre(t.root).join(', ')+'\nPostorder: '+post(t.root).join(', ');
+function bin(kind,op){const t=lab[kind],v=val(kind+'v'),k=+v;if(!v)return say('Write a number.');let n=t.root,path=[];while(n){path.push(n.k);if(n.k==k)break;n=k<n.k?n.l:n.r}let m;
+if(op=='find')m=(n?'Found':'Not found')+'. Path: '+path.join(' → ');else if(op=='add'){if(n)return say('Already in tree.');t.insert(k);m='Inserted '+k}else{if(!n)return say('Not in tree.');t.root=remove(t,t.root,k);m='Deleted '+k}out(kind+'o',treeText(t,m+'\n'))}
+function hsh(op){const k=val('hk');if(!k)return say('Write a key.');const i=new HashTable().hash(k),c=lab.ht[i],j=c.findIndex(e=>e[0]==k);let m='hash("'+k+'") = '+i+'\n';
+if(op=='put'){const v=val('hv');j<0?c.push([k,v]):c[j][1]=v}else if(j<0)m+='Key not found\n';else if(op=='get')m+='Value: '+c[j][1]+'\n';else c.splice(j,1);out('ho',m+lab.ht.map((c,i)=>i+': '+c.map(e=>'['+e[0]+'='+e[1]+']').join(' → ')).join('\n'))}
+function grf(op){const g=lab.g,a=val('ga'),b=val('gb');
+if(op=='link'){if(a==b||g.adj[a].some(e=>e[0]==b))return say('Choose two places that are not already linked.');g.edge(a,b,km({lat:AREAS[a][0],lng:AREAS[a][1]},{lat:AREAS[b][0],lng:AREAS[b][1]}))}
+let m='';if(op=='bfs')m='BFS: '+g.bfs(a).join(' → ');if(op=='dfs'){const seen=[];(function go_(v){seen.push(v);g.adj[v].forEach(([n])=>seen.includes(n)||go_(n))})(a);m='DFS: '+seen.join(' → ')}
+if(op=='short'){const d={},from={},left=new Set(Object.keys(g.adj));d[a]=0;while(left.size){const u=[...left].sort((x,y)=>(d[x]??1e9)-(d[y]??1e9))[0];left.delete(u);for(const[n,w]of g.adj[u])if(d[u]+w<(d[n]??1e9)){d[n]=d[u]+w;from[n]=u}}const p=[b];while(from[p[0]])p.unshift(from[p[0]]);m=d[b]==null?'No path':'Dijkstra: '+p.join(' → ')+' = '+d[b].toFixed(2)+' km'}
+out('go',m+'\n\n'+Object.entries(g.adj).map(([v,e])=>v+': '+e.map(x=>x[0]).join(', ')).join('\n'))}
+const nums=()=>val('nv').split(',').filter(x=>x.trim()).map(Number).filter(x=>!isNaN(x));
+function sorted(kind){const a=nums();let c=0,r=a.slice();const lt=(x,y)=>(c++,x<y);
+if(kind=='Bubble')for(let i=0;i<r.length;i++)for(let j=0;j<r.length-1-i;j++){if(lt(r[j+1],r[j]))[r[j],r[j+1]]=[r[j+1],r[j]]}
+if(kind=='Selection')for(let i=0;i<r.length;i++){let m=i;for(let j=i+1;j<r.length;j++)if(lt(r[j],r[m]))m=j;[r[i],r[m]]=[r[m],r[i]]}
+if(kind=='Insertion')for(let i=1;i<r.length;i++){const k=r[i];let j=i-1;while(j>=0&&lt(k,r[j])){r[j+1]=r[j];j--}r[j+1]=k}
+if(kind=='Merge')r=mergeSort(a,(x,y)=>(c++,x-y));
+if(kind=='Quick')r=(function q(z){if(z.length<2)return z;const[p,...rest]=z,l=[],h=[];rest.forEach(x=>(lt(x,p)?l:h).push(x));return[...q(l),p,...q(h)]})(a);
+out('no',kind+' sort: '+r.join(', ')+'\nComparisons: '+c)}
+function srch(){const a=nums(),x=+val('xv'),l=linearSearch(a,x),sa=mergeSort(a,(p,q)=>p-q),b=binarySearch(sa,x);out('xo',(l.found?'Found':'Not found')+'\nLinear search: '+l.steps+' steps\nSorted list: '+sa.join(', ')+'\nBinary search: '+b.steps+' steps')}
+function dsPage(){lab=lab||makeLab();
+const inp=(i,p,v='')=>`<input id="${i}" placeholder="${p}" value="${v}">`,btn=(l,c)=>`<button onclick="${c}">${l}</button> `,box=(t,c,o,init='')=>`<div class="box"><h3>${t}</h3>${c}<pre id="${o}" style="overflow:auto">${esc(init)}</pre></div>`;
+const places=i=>`<select id="${i}">${Object.keys(lab.g.adj).map(p=>`<option>${p}</option>`).join('')}</select>`;
+return box('Stack (array)',inp('sv','Value')+btn('Push',"stk('push')")+btn('Pop',"stk('pop')")+btn('Peek',"stk('peek')"),'so')+
+box('Queue (linked)',inp('qv','Value')+btn('Enqueue',"que('in')")+btn('Dequeue',"que('out')"),'qo')+
+box('Linked list',inp('lv','Value')+btn('Add at head',"lst('head')")+btn('Add at tail',"lst('tail')")+btn('Search',"lst('find')")+btn('Delete',"lst('del')"),'lo')+
+box('Tree',inp('tp','Parent (e.g. Bakery)')+inp('tv','New child')+btn('Add child','gen()'),'to',showGen(lab.tree))+
+['bst','avl'].map(k=>box(k=='bst'?'Binary search tree':'AVL tree (self-balancing)',inp(k+'v','Number')+btn('Insert',`bin('${k}','add')`)+btn('Search',`bin('${k}','find')`)+btn('Delete',`bin('${k}','del')`),k+'o',treeText(lab[k]))).join('')+
+box('Graph',places('ga')+places('gb')+btn('Link',"grf('link')")+btn('BFS',"grf('bfs')")+btn('DFS',"grf('dfs')")+btn('Shortest path',"grf('short')"),'go','From = first box, To = second box')+
+box('Hashing (chaining)',inp('hk','Key, e.g. donor name')+inp('hv','Value')+btn('Put',"hsh('put')")+btn('Get',"hsh('get')")+btn('Remove',"hsh('del')"),'ho')+
+box('Sorting',inp('nv','Numbers with commas','45,12,78,3,29,61')+['Bubble','Selection','Insertion','Merge','Quick'].map(k=>btn(k,`sorted('${k}')`)).join(''),'no')+
+box('Searching',inp('xv','Number to find','29')+btn('Search','srch()')+'<br>Uses the numbers from the Sorting box.','xo')}
+function draw(){addUser();const u=db.user,m=$('main');if(map){map.remove();map=null}document.body.className=db.dark?'dark':'';
+if(!u){$('nav').innerHTML=$('who').textContent='';m.innerHTML=`<div class="hero land"><div class="float">🍛 🥖 🥗 🍎</div><h2>Share food.<br>Spread hope.</h2><p>Extra food from restaurants, bakeries and events can reach people who need it.</p></div>
+<div class="grid stats">${[['📦','Post food'],['🤝','NGO requests'],['🚚','Collect in time']].map((x,k)=>`<div class="box step"><span>${x[0]}</span>${k+1}. ${x[1]}</div>`).join('')}</div>
+<div class="box join"><h2>Get started</h2><div class="roles"><button id="rd" class="chip on" onclick="pickRole('Donor')">🏪<br>I want to donate</button><button id="rn" class="chip" onclick="pickRole('NGO')">🤲<br>We are an NGO</button></div><input id="r" type="hidden" value="Donor"><input id="n" placeholder="🏢 Organization name"><input id="ph" type="tel" placeholder="📞 Phone number"><button class="big" onclick="login()">Continue →</button></div>`;return}
+$('who').innerHTML=`${esc(u.name)} (${u.role}) <button onclick="db.dark=!db.dark;done()">🌓</button> <button onclick="undo.a.length=0;db.user=null;done()">Switch user</button>`;
+$('nav').innerHTML=['Home','Map',u.role=='Donor'?'Donate':'Pickup route','Requests','Donors & NGOs','Top donors','History','Safety tips','DSA'].map(v=>`<button class="${v==view?'on':''}" onclick="go('${v}')">${v}${v=='Requests'&&u.role=='Donor'?' ('+(db.items.filter(i=>i.donor==u.name&&i.status=='Requested').length+(db.needs||[]).filter(n=>!n.by).length)+')':''}</button>`).join('');
+const got=db.items.filter(i=>i.status=='Collected');
+if(view=='Home'){m.innerHTML=`<div class="hero"><h2>Welcome, ${esc(u.name)}</h2>${live().filter(urgent).length} donation(s) need collection within 3 hours.</div><div class="grid stats">${[['🍱 Available',live().length],['📨 Requested',db.items.filter(i=>i.status=='Requested').length],['✅ Collected',got.length],['🏪 Donors',new Set([...(db.users||[]).filter(x=>x.role=='Donor').map(x=>x.name),...db.items.map(i=>i.donor)]).size]].map(s=>`<div class="box"><b>${s[1]}</b>${s[0]}</div>`).join('')}</div>
+<button onclick="undoLast()">↩️ Undo</button> <button onclick="demo()">Add sample food</button> <button onclick="clearDemo()">Remove samples</button> <button onclick="locate()">📍 Show distances</button><input placeholder="🔎 Search food, donor or area" value="${esc(q)}" oninput="search(this.value)"><div>${['All',...Object.keys(ICON)].map(c=>`<button class="chip ${c==cat?'on':''}" onclick="cat='${c}';draw()">${ICON[c]||''} ${c}</button> `).join('')}</div><div class="grid" id="list">${cards()}</div>`}
+else if(view=='Map'){m.innerHTML=`<div class="box">${areaSelect('startArea')}<button onclick="locate()">📍 My location</button> 🟢 Available &nbsp; 🔴 Under 3 hours &nbsp; 🔵 3 km around you<div id="map"></div></div>`;makeMap();if(!map)return;const pts=live().filter(i=>i.lat);
+pts.forEach(i=>marker(i,ICON[i.cat]||'🍲',urgent(i)).bindPopup(`<b>${esc(i.name)}</b><br>${esc(i.donor)}<br>${esc(i.qty)}<br>`+(u.role=='NGO'?`<button onclick="request(${i.id})">Request</button>`:'')));
+if(me){marker(me,'🧍');L.circle([me.lat,me.lng],{radius:3000,color:'#2563eb'}).addTo(map)}else if(pts.length)map.fitBounds(pts.map(i=>[i.lat,i.lng]),{padding:[30,30]});map.on('click',e=>{me=e.latlng;draw()})}
+else if(view=='Donate'){m.innerHTML=`<div class="box"><h2>New donation</h2><input id="f" placeholder="Food name"><select id="cat">${Object.keys(ICON).map(c=>`<option>${c}</option>`).join('')}</select><input id="qt" placeholder="Quantity, e.g. 40 servings">Collect before<input id="t" type="datetime-local"><input id="addr" placeholder="Pickup address"><textarea id="note" placeholder="Notes: storage, allergens"></textarea>Photo<input id="img" type="file" accept="image/*"><input id="lat" type="hidden"><input id="lng" type="hidden"><h3>📍 Pickup location</h3>${areaSelect('pickArea')}<button onclick="gpsPin()">Use my GPS</button><p id="loc">Choose an area, use GPS, or tap the map.</p><div id="map"></div><button onclick="add()">Post donation</button></div>`;makeMap();pin=null;if(map)map.on('click',e=>setPin(e.latlng.lat,e.latlng.lng,'pinned on map'))}
+else if(view=='Pickup route'){let at=me,left=db.items.filter(i=>i.ngo==u.name&&i.status=='Approved'&&i.lat),path=[],total=0;while(at&&left.length){left.sort((a,b)=>km(at,a)-km(at,b));const n=left.shift();total+=km(at,n);path.push(n);at=n}
+m.innerHTML=`<div class="box"><h2>Pickup route</h2>${me?path.length?`Total about ${total.toFixed(1)} km (straight line)`:'No approved pickups with a map pin.':'Tap the map to set your start point.'}${areaSelect('startArea')}<ol>${path.map(i=>`<li>${esc(i.name)}, ${esc(i.donor)}</li>`).join('')}</ol><div id="map"></div></div>`;makeMap();if(!map)return;map.on('click',e=>{me=e.latlng;draw()});if(me){marker(me,'🧍');path.forEach((i,k)=>marker(i,k+1));L.polyline([me,...path].map(p=>[p.lat,p.lng]),{color:'#0f9d6e',weight:5}).addTo(map)}}
+else if(view=='Requests'){const r=db.items.filter(i=>i.ngo&&(u.role=='NGO'?i.ngo:i.donor)==u.name);m.innerHTML=needsHtml()+(r.map(i=>`<div class="box"><b>${esc(i.name)}</b>: ${i.status}<br>Donor: ${esc(i.donor)} • NGO: ${esc(i.ngo)} ${esc(i.ngoPhone)} • Waiting: ${(i.queue||[]).length}<br>${u.role=='Donor'&&i.status=='Requested'?`<button onclick="set(${i.id},'Approved')">Approve</button> <button onclick="reject(${i.id})">Reject</button>`:u.role=='NGO'&&i.status=='Approved'?`<button onclick="set(${i.id},'Collected')">Mark collected</button>`:''}</div>`).join('')||'<div class="box">No requests yet.</div>')}
+else if(view=='Donors & NGOs'){m.innerHTML=people()}
+else if(view=='DSA'){m.innerHTML=dsPage()}
+else if(view=='Top donors'){const c={};got.forEach(i=>c[i.donor]=(c[i.donor]||0)+1);m.innerHTML=`<div class="box"><h2>🏆 Top donors</h2>${Object.entries(c).sort((a,b)=>b[1]-a[1]).map((d,k)=>`<p>${['🥇','🥈','🥉'][k]||'⭐'} ${esc(d[0])}: ${d[1]} collected</p>`).join('')||'No collected donations yet.'}</div>`}
+else if(view=='History'){m.innerHTML=`<div class="box"><h2>Activity</h2>${(db.log||[]).map(x=>`<p>${esc(x)}</p>`).join('')||'No activity yet.'}</div>`}
+else m.innerHTML=`<div class="box"><h2>Food safety tips</h2><p>✅ Donate only fresh, properly covered food.</p><p>❄️ Keep perishable food refrigerated until pickup.</p><p>⚠️ Mention allergens such as nuts, dairy or eggs.</p><p>🚫 Never donate spoiled food or food left out for more than 2 hours.</p></div>`}
+draw();
+</script></body></html>
